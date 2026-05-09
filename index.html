@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>漢字雨 — Typing Game</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: #0a0a1a;
+    color: #e0e0ff;
+    font-family: 'Segoe UI', sans-serif;
+    overflow: hidden;
+    height: 100vh;
+    user-select: none;
+  }
+
+  #game-canvas {
+    position: absolute;
+    inset: 0;
+  }
+
+  /* HUD */
+  #hud {
+    position: absolute;
+    top: 16px;
+    left: 0;
+    right: 0;
+    display: flex;
+    justify-content: space-between;
+    padding: 0 24px;
+    pointer-events: none;
+    z-index: 10;
+  }
+  .hud-box {
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 10px;
+    padding: 8px 20px;
+    text-align: center;
+    min-width: 90px;
+  }
+  .hud-label { font-size: 11px; color: #8888bb; letter-spacing: 2px; text-transform: uppercase; }
+  .hud-value { font-size: 22px; font-weight: 700; color: #c0c0ff; }
+
+  /* Input bar */
+  #input-bar {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: 64px;
+    background: rgba(255,255,255,0.04);
+    border-top: 1px solid rgba(255,255,255,0.1);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    z-index: 10;
+  }
+  #typed-display {
+    font-size: 28px;
+    font-weight: 600;
+    letter-spacing: 4px;
+    min-width: 200px;
+    text-align: center;
+    color: #7be0ff;
+    text-shadow: 0 0 12px #7be0ff88;
+  }
+  #cursor {
+    display: inline-block;
+    width: 3px;
+    height: 30px;
+    background: #7be0ff;
+    border-radius: 2px;
+    animation: blink 0.8s step-end infinite;
+    vertical-align: middle;
+  }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  /* Lives */
+  #lives-display { font-size: 20px; letter-spacing: 3px; }
+
+  /* Overlay screens */
+  #overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: rgba(10,10,26,0.85);
+    z-index: 20;
+    gap: 20px;
+  }
+  #overlay h1 { font-size: 52px; letter-spacing: 6px; color: #c0c0ff; text-shadow: 0 0 30px #8888ffaa; }
+  #overlay .subtitle { font-size: 16px; color: #8888bb; letter-spacing: 2px; }
+  #overlay .instructions {
+    text-align: center;
+    color: #aaaacc;
+    line-height: 2;
+    font-size: 14px;
+  }
+  #start-btn {
+    margin-top: 16px;
+    padding: 14px 48px;
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: 3px;
+    border: 2px solid #7be0ff;
+    background: transparent;
+    color: #7be0ff;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: all 0.2s;
+    text-shadow: 0 0 10px #7be0ff88;
+    box-shadow: 0 0 20px #7be0ff22;
+  }
+  #start-btn:hover {
+    background: #7be0ff;
+    color: #0a0a1a;
+    box-shadow: 0 0 30px #7be0ff66;
+  }
+  #final-score { font-size: 40px; color: #ffd700; text-shadow: 0 0 20px #ffd70088; }
+
+  /* Level-up flash */
+  #level-flash {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    font-size: 48px;
+    font-weight: 900;
+    color: #ffd700;
+    text-shadow: 0 0 40px #ffd700;
+    opacity: 0;
+    pointer-events: none;
+    z-index: 15;
+    transition: none;
+  }
+</style>
+</head>
+<body>
+
+<canvas id="game-canvas"></canvas>
+
+<div id="hud">
+  <div class="hud-box">
+    <div class="hud-label">Score</div>
+    <div class="hud-value" id="score-display">0</div>
+  </div>
+  <div class="hud-box">
+    <div class="hud-label">Level</div>
+    <div class="hud-value" id="level-display">1</div>
+  </div>
+  <div class="hud-box">
+    <div class="hud-label">Lives</div>
+    <div class="hud-value" id="lives-display">❤❤❤</div>
+  </div>
+</div>
+
+<div id="input-bar">
+  <div id="typed-display"><span id="typed-text"></span><span id="cursor"></span></div>
+</div>
+
+<div id="level-flash">LEVEL UP!</div>
+
+<div id="overlay">
+  <h1>漢字雨</h1>
+  <div class="subtitle">KANJI RAIN</div>
+  <div class="instructions">
+    降ってくる単語のローマ字を入力して打ち落とそう！<br>
+    Type the romaji shown below each falling word.<br>
+    Words reach the bottom → lose a life ❤<br>
+    Lose all 3 lives → Game Over
+  </div>
+  <button id="start-btn">START</button>
+</div>
+
+<script>
+const canvas = document.getElementById('game-canvas');
+const ctx = canvas.getContext('2d');
+
+// ── Word list ────────────────────────────────────────────────
+const WORDS = [
+  { kanji:'ねこ',    romaji:'neko'     },
+  { kanji:'いぬ',    romaji:'inu'      },
+  { kanji:'さくら',  romaji:'sakura'   },
+  { kanji:'やま',    romaji:'yama'     },
+  { kanji:'かわ',    romaji:'kawa'     },
+  { kanji:'そら',    romaji:'sora'     },
+  { kanji:'うみ',    romaji:'umi'      },
+  { kanji:'ほし',    romaji:'hoshi'    },
+  { kanji:'つき',    romaji:'tsuki'    },
+  { kanji:'ひ',      romaji:'hi'       },
+  { kanji:'はな',    romaji:'hana'     },
+  { kanji:'かぜ',    romaji:'kaze'     },
+  { kanji:'みず',    romaji:'mizu'     },
+  { kanji:'き',      romaji:'ki'       },
+  { kanji:'くも',    romaji:'kumo'     },
+  { kanji:'ゆき',    romaji:'yuki'     },
+  { kanji:'あめ',    romaji:'ame'      },
+  { kanji:'たいよう',romaji:'taiyou'   },
+  { kanji:'こころ',  romaji:'kokoro'   },
+  { kanji:'ゆめ',    romaji:'yume'     },
+  { kanji:'たのしい',romaji:'tanoshii' },
+  { kanji:'すごい',  romaji:'sugoi'    },
+  { kanji:'きれい',  romaji:'kirei'    },
+  { kanji:'はやい',  romaji:'hayai'    },
+  { kanji:'つよい',  romaji:'tsuyoi'   },
+  { kanji:'おおきい',romaji:'ookii'    },
+  { kanji:'ちいさい',romaji:'chiisai'  },
+  { kanji:'あかい',  romaji:'akai'     },
+  { kanji:'あおい',  romaji:'aoi'      },
+  { kanji:'くろい',  romaji:'kuroi'    },
+  { kanji:'しろい',  romaji:'shiroi'   },
+  { kanji:'みどり',  romaji:'midori'   },
+  { kanji:'とり',    romaji:'tori'     },
+  { kanji:'さかな',  romaji:'sakana'   },
+  { kanji:'りんご',  romaji:'ringo'    },
+  { kanji:'ごはん',  romaji:'gohan'    },
+  { kanji:'みち',    romaji:'michi'    },
+  { kanji:'まち',    romaji:'machi'    },
+  { kanji:'でんしゃ',romaji:'densha'   },
+  { kanji:'かみなり',romaji:'kaminari' },
+];
+
+// ── State ────────────────────────────────────────────────────
+let state = 'title'; // title | playing | gameover
+let score = 0;
+let level = 1;
+let lives = 3;
+let typed = '';
+let words = [];
+let particles = [];
+let spawnTimer = 0;
+let spawnInterval = 2200; // ms
+let wordSpeed = 42;       // px/s
+let wordsDestroyed = 0;
+const LEVEL_THRESHOLD = 8;
+
+const scoreEl    = document.getElementById('score-display');
+const levelEl    = document.getElementById('level-display');
+const livesEl    = document.getElementById('lives-display');
+const typedEl    = document.getElementById('typed-text');
+const overlay    = document.getElementById('overlay');
+const startBtn   = document.getElementById('start-btn');
+const levelFlash = document.getElementById('level-flash');
+
+// ── Resize ───────────────────────────────────────────────────
+function resize() {
+  canvas.width  = window.innerWidth;
+  canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ── Helpers ──────────────────────────────────────────────────
+function randFrom(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+function livesStr(n)   { return '❤'.repeat(Math.max(n,0)) + '♡'.repeat(Math.max(3-n,0)); }
+
+function spawnWord() {
+  const w = randFrom(WORDS);
+  const margin = 80;
+  const x = margin + Math.random() * (canvas.width - margin * 2);
+  words.push({
+    kanji:  w.kanji,
+    romaji: w.romaji,
+    x, y: -10,
+    speed: wordSpeed + (Math.random() - 0.5) * 12,
+    matched: 0,
+    shakeX: 0,
+    shakeTick: 0,
+  });
+}
+
+function flashLevel() {
+  levelFlash.style.opacity = '1';
+  levelFlash.style.transition = 'none';
+  setTimeout(() => {
+    levelFlash.style.transition = 'opacity 0.8s';
+    levelFlash.style.opacity = '0';
+  }, 600);
+}
+
+// ── Particles ────────────────────────────────────────────────
+function burst(x, y, color) {
+  for (let i = 0; i < 22; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = 60 + Math.random() * 160;
+    particles.push({
+      x, y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - 60,
+      life: 1,
+      decay: 0.6 + Math.random() * 0.6,
+      size: 3 + Math.random() * 5,
+      color,
+    });
+  }
+}
+
+// ── Input ────────────────────────────────────────────────────
+document.addEventListener('keydown', e => {
+  if (state === 'title') {
+    if (e.key === 'Enter') startGame();
+    return;
+  }
+  if (state === 'gameover') {
+    if (e.key === 'Enter') startGame();
+    return;
+  }
+
+  if (e.key === 'Backspace') {
+    typed = typed.slice(0, -1);
+  } else if (e.key.length === 1 && /[a-zA-Z]/.test(e.key)) {
+    typed += e.key.toLowerCase();
+  } else {
+    return;
+  }
+  typedEl.textContent = typed;
+
+  // Update match counts
+  for (const w of words) {
+    w.matched = 0;
+    for (let i = 0; i < typed.length && i < w.romaji.length; i++) {
+      if (typed[i] === w.romaji[i]) w.matched++;
+      else break;
+    }
+  }
+
+  // Check for full match
+  for (let i = words.length - 1; i >= 0; i--) {
+    const w = words[i];
+    if (w.matched === w.romaji.length) {
+      const pts = 10 + w.romaji.length * 3 + level * 2;
+      score += pts;
+      wordsDestroyed++;
+      burst(w.x, w.y, '#7be0ff');
+      words.splice(i, 1);
+      typed = '';
+      typedEl.textContent = '';
+
+      // Level up?
+      if (wordsDestroyed > 0 && wordsDestroyed % LEVEL_THRESHOLD === 0) {
+        level++;
+        wordSpeed   = 42 + (level - 1) * 14;
+        spawnInterval = Math.max(800, 2200 - (level - 1) * 200);
+        for (const ww of words) ww.speed = wordSpeed + (Math.random() - 0.5) * 12;
+        flashLevel();
+      }
+
+      scoreEl.textContent = score;
+      levelEl.textContent = level;
+      break;
+    }
+  }
+});
+
+// ── Game loop ────────────────────────────────────────────────
+let last = 0;
+function loop(ts) {
+  const dt = Math.min((ts - last) / 1000, 0.1);
+  last = ts;
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  drawStars(dt);
+
+  if (state === 'playing') {
+    // Spawn
+    spawnTimer -= dt * 1000;
+    if (spawnTimer <= 0) {
+      spawnWord();
+      spawnTimer = spawnInterval;
+    }
+
+    // Move words
+    const bottom = canvas.height - 64;
+    for (let i = words.length - 1; i >= 0; i--) {
+      const w = words[i];
+      w.y += w.speed * dt;
+
+      // Shake near bottom
+      if (w.y > bottom - 120) {
+        w.shakeTick = (w.shakeTick || 0) + dt * 20;
+        w.shakeX = Math.sin(w.shakeTick) * 4;
+      }
+
+      if (w.y > bottom) {
+        burst(w.x, bottom, '#ff4466');
+        words.splice(i, 1);
+        lives--;
+        livesEl.textContent = livesStr(lives);
+        if (lives <= 0) { endGame(); return; }
+        typed = '';
+        typedEl.textContent = '';
+        for (const ww of words) ww.matched = 0;
+      }
+    }
+
+    drawWords();
+  }
+
+  drawParticles(dt);
+  requestAnimationFrame(loop);
+}
+
+// ── Drawing ──────────────────────────────────────────────────
+let stars = [];
+function initStars() {
+  stars = [];
+  for (let i = 0; i < 140; i++) {
+    stars.push({
+      x: Math.random() * canvas.width,
+      y: Math.random() * canvas.height,
+      r: Math.random() * 1.5,
+      speed: 4 + Math.random() * 8,
+      opacity: 0.2 + Math.random() * 0.6,
+    });
+  }
+}
+
+function drawStars(dt) {
+  for (const s of stars) {
+    s.y += s.speed * dt;
+    if (s.y > canvas.height) { s.y = 0; s.x = Math.random() * canvas.width; }
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(160,160,255,${s.opacity})`;
+    ctx.fill();
+  }
+}
+
+function drawWords() {
+  for (const w of words) {
+    const px = w.x + (w.shakeX || 0);
+    const isActive = typed.length > 0 && w.matched > 0;
+    const progress = w.matched / w.romaji.length;
+
+    // Glow behind active word
+    if (isActive) {
+      ctx.save();
+      ctx.shadowBlur = 24;
+      ctx.shadowColor = '#7be0ff';
+      ctx.restore();
+    }
+
+    // Kanji text
+    ctx.font = 'bold 32px serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const alpha = isActive ? 1 : 0.85;
+    ctx.fillStyle = isActive
+      ? `rgba(130,230,255,${alpha})`
+      : `rgba(200,200,255,${alpha})`;
+    ctx.shadowBlur = isActive ? 18 : 0;
+    ctx.shadowColor = '#7be0ff';
+    ctx.fillText(w.kanji, px, w.y - 20);
+    ctx.shadowBlur = 0;
+
+    // Romaji — typed portion in highlight color, rest in dim
+    const romajiTyped = w.romaji.slice(0, w.matched);
+    const romajiRest  = w.romaji.slice(w.matched);
+    ctx.font = '14px monospace';
+    const totalW = ctx.measureText(w.romaji).width;
+    let startX = px - totalW / 2;
+
+    ctx.textAlign = 'left';
+    if (romajiTyped) {
+      ctx.fillStyle = '#ffd700';
+      ctx.shadowBlur = 8;
+      ctx.shadowColor = '#ffd700';
+      ctx.fillText(romajiTyped, startX, w.y + 10);
+      startX += ctx.measureText(romajiTyped).width;
+    }
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = isActive ? 'rgba(255,255,255,0.9)' : 'rgba(180,180,220,0.6)';
+    ctx.fillText(romajiRest, startX, w.y + 10);
+
+    // Progress bar
+    ctx.textAlign = 'center';
+    const barW = 60;
+    const barH = 3;
+    const bx = px - barW / 2;
+    const by = w.y + 22;
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.beginPath();
+    ctx.roundRect(bx, by, barW, barH, 2);
+    ctx.fill();
+    if (progress > 0) {
+      ctx.fillStyle = '#7be0ff';
+      ctx.shadowBlur = 6;
+      ctx.shadowColor = '#7be0ff';
+      ctx.beginPath();
+      ctx.roundRect(bx, by, barW * progress, barH, 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+  }
+}
+
+function drawParticles(dt) {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vy += 200 * dt; // gravity
+    p.life -= p.decay * dt;
+    if (p.life <= 0) { particles.splice(i, 1); continue; }
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
+    ctx.fillStyle = p.color + Math.floor(p.life * 255).toString(16).padStart(2,'0');
+    ctx.fill();
+  }
+}
+
+// ── Game management ──────────────────────────────────────────
+function startGame() {
+  score = 0; level = 1; lives = 3;
+  typed = ''; words = []; particles = [];
+  wordsDestroyed = 0;
+  wordSpeed = 42; spawnInterval = 2200;
+  spawnTimer = 600;
+  scoreEl.textContent = '0';
+  levelEl.textContent = '1';
+  livesEl.textContent = livesStr(3);
+  typedEl.textContent = '';
+  initStars();
+  overlay.style.display = 'none';
+  state = 'playing';
+}
+
+function endGame() {
+  state = 'gameover';
+  overlay.style.display = 'flex';
+  overlay.innerHTML = `
+    <h1>GAME OVER</h1>
+    <div class="subtitle">おつかれさまでした</div>
+    <div class="final-score" style="font-size:40px;color:#ffd700;text-shadow:0 0 20px #ffd70088;">
+      Score: ${score}
+    </div>
+    <div style="color:#8888bb;font-size:14px;">Level ${level} reached · ${wordsDestroyed} words defeated</div>
+    <button id="start-btn" style="margin-top:20px;padding:14px 48px;font-size:18px;font-weight:700;letter-spacing:3px;border:2px solid #7be0ff;background:transparent;color:#7be0ff;border-radius:8px;cursor:pointer;">
+      PLAY AGAIN
+    </button>`;
+  document.getElementById('start-btn').addEventListener('click', startGame);
+}
+
+startBtn.addEventListener('click', startGame);
+
+initStars();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
